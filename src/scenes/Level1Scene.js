@@ -63,6 +63,9 @@ const ENEMY_ANIMS = {
     flyer: { idle: 'flyeridle', hit: 'flyerhit', death: 'flyerdeath', attackStart: 'flyerattackstart', attackLoop: 'flyerattackloop', attackEnd: 'flyerattackend' },
     goomba: { run: 'goombaenemyrun', hit: 'goombaenemyhit', death: 'goombaenemydeath' }
 }
+const GOOMBA_SPEED = 60;
+const GOOMBA_LEDGE_PROBE = 4;
+const GOOMBA_ART_FACES_RIGHT = false;
 /**
  * Level1Scene
  * The actual gameplay. Assets and animations are loaded/registered in BootScene,
@@ -132,9 +135,11 @@ export class Level1Scene extends Phaser.Scene {
         this.physics.add.existing(this.playermeleeattackhitbox);
         this.playermeleeattackhitbox.body.setAllowGravity(false);
         this.physics.add.collider(this.player, groundLayer);
+        this.enemies = this.physics.add.group();
         
         // --- Flyer Setup ---
         this.flyer = this.physics.add.sprite(750, 150, 'flyeridle');
+        this.enemies.add(this.flyer);
         this.flyer.setDepth(DEPTH.FLYER);
         this.flyer.isAttacking = false;
         this.flyer.attackCooldown = 0;
@@ -147,7 +152,11 @@ export class Level1Scene extends Phaser.Scene {
         this.flyer.play('flyeridle');
         this.flyer.enemyType = 'flyer';
         //--Goomba Setup--
+        
         this.goomba = this.physics.add.sprite(400, 200, 'goombaenemyrun');
+        this.enemies.add(this.goomba)
+        this.goomba.direction = 1;
+
         this.goomba.setDepth(DEPTH.FLYER);
         this.goomba.isAttacking = false;
         this.goomba.attackCooldown = 0;
@@ -161,11 +170,7 @@ export class Level1Scene extends Phaser.Scene {
         this.goombaAttackHitbox = this.add.zone(this.goomba.x, this.goomba.y + (this.goomba.displayHeight / 2), 60, 40);
         this.physics.add.existing(this.goombaAttackHitbox);
         this.goombaAttackHitbox.body.setAllowGravity(false);
-        this.physics.add.overlap(this.player, this.goombaAttackHitbox, this.onPlayerInHitbox, null, this);
-        this.goombaplatformmanager = this.add.zone(this.goomba.x+70, this.goomba.y+30, 150, 40);
-        this.physics.add.existing(this.goombaplatformmanager);
-        this.goombaplatformmanager.body.setAllowGravity(false);
-        this.goomba.flipX = true;
+        
         this.goomba.enemyType = 'goomba';
         
         const smashHeight = this.getDistanceToGround(this.flyer) + 10;
@@ -175,9 +180,7 @@ export class Level1Scene extends Phaser.Scene {
         this.flyerAttackHitbox.body.setAllowGravity(false);
 
         // --- Combat Setup ---
-        this.enemies = this.physics.add.group();
-        this.enemies.add(this.flyer);
-        this.enemies.add(this.goomba);
+
         this.physics.add.collider(this.enemies, groundLayer);
         this.bullets = this.physics.add.group();
         this.physics.add.collider(this.bullets, this.groundLayer, this.destroyBulletOnPlatform, null, this);
@@ -336,6 +339,7 @@ export class Level1Scene extends Phaser.Scene {
                 bullet.destroy();
             }
         });
+        this.updateGoomba();
     }
 
     // --- Player Actions ---
@@ -509,6 +513,7 @@ export class Level1Scene extends Phaser.Scene {
         } else {
             enemy.setVelocity(0, 0);
             this.playEnemyAnimation(enemy, 'hit');
+            enemy.hitStunUntil = this.time.now + 500
             enemy.chain(set.idle ?? set.run);
         }
     }
@@ -538,6 +543,34 @@ export class Level1Scene extends Phaser.Scene {
             });
         }
     }
+    
+    updateGoomba() {
+        const g = this.goomba;
+        if (!g.active || g.health <= 0) return;
+        this.goombaAttackHitbox.x = g.x;
+        this.goombaAttackHitbox.y = g.y + g.displayHeight / 2;
+        if (this.time.now < g.hitStunUntil) {
+            g.setVelocityX(0);
+            return
+        }
+        const body = g.body;
+        if (body.blocked.down) {
+        // Wall ahead?
+        const hitWall = (g.direction > 0 && body.blocked.right) ||
+                        (g.direction < 0 && body.blocked.left);
+        // Floor ahead? Probe just past the leading edge, one px below the feet.
+        const probeX = g.direction > 0 ? body.right + GOOMBA_LEDGE_PROBE
+                                       : body.left  - GOOMBA_LEDGE_PROBE;
+        const tile = this.groundLayer.getTileAtWorldXY(probeX, body.bottom + 1);
+        const ledgeAhead = !tile || !tile.collides;
+        if (hitWall || ledgeAhead) g.direction *= -1;
+    }
+
+    g.setVelocityX(GOOMBA_SPEED * g.direction);
+    g.setFlipX((g.direction > 0) !== GOOMBA_ART_FACES_RIGHT);
+        
+    }
+    
 
     // --- Utilities ---
     getDistanceToGround(sprite) {
